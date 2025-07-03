@@ -7,10 +7,14 @@
 (define-constant ERR_INSUFFICIENT_FUNDS (err u105))
 (define-constant ERR_INVALID_AMOUNT (err u106))
 (define-constant ERR_PROJECT_INACTIVE (err u107))
+(define-constant MAX_LEADERBOARD_SIZE u10)
 
 (define-data-var next-project-id uint u1)
 (define-data-var next-planting-id uint u1)
 (define-data-var reward-per-tree uint u1000000)
+(define-data-var leaderboard-planter-count uint u0)
+(define-data-var leaderboard-verifier-count uint u0)
+(define-data-var leaderboard-creator-count uint u0)
 
 (define-map projects
   uint
@@ -281,5 +285,72 @@
     )
     
     (ok true)
+  )
+)
+
+
+
+(define-map leaderboard-planters
+  uint
+  { user: principal, trees-planted: uint }
+)
+
+(define-map leaderboard-verifiers
+  uint
+  { user: principal, trees-verified: uint }
+)
+
+(define-map leaderboard-creators
+  uint
+  { user: principal, projects-created: uint }
+)
+(define-private (is-some-planter (entry (optional { user: principal, trees-planted: uint })))
+  (is-some entry)
+)
+
+(define-private (is-some-verifier (entry (optional { user: principal, trees-verified: uint })))
+  (is-some entry)
+)
+
+(define-private (is-some-creator (entry (optional { user: principal, projects-created: uint })))
+  (is-some entry)
+)
+
+(define-read-only (get-top-planters)
+  (filter is-some-planter (map get-leaderboard-planter-entry (list u0 u1 u2 u3 u4 u5 u6 u7 u8 u9)))
+)
+
+(define-read-only (get-top-verifiers)
+  (filter is-some-verifier (map get-leaderboard-verifier-entry (list u0 u1 u2 u3 u4 u5 u6 u7 u8 u9)))
+)
+
+(define-read-only (get-top-creators)
+  (filter is-some-creator (map get-leaderboard-creator-entry (list u0 u1 u2 u3 u4 u5 u6 u7 u8 u9)))
+)
+
+(define-read-only (get-leaderboard-planter-entry (index uint))
+  (map-get? leaderboard-planters index)
+)
+
+(define-read-only (get-leaderboard-verifier-entry (index uint))
+  (map-get? leaderboard-verifiers index)
+)
+
+(define-read-only (get-leaderboard-creator-entry (index uint))
+  (map-get? leaderboard-creators index)
+)
+
+(define-public (refresh-leaderboard-entry (user principal))
+  (let ((stats (get-user-stats user)))
+    (let ((count (var-get leaderboard-planter-count)))
+      (if (< count MAX_LEADERBOARD_SIZE)
+        (begin
+          (map-set leaderboard-planters count { user: user, trees-planted: (get trees-planted stats) })
+          (var-set leaderboard-planter-count (+ count u1))
+          (ok true)
+        )
+        (ok false)
+      )
+    )
   )
 )
