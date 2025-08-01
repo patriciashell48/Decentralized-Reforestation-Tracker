@@ -9,6 +9,12 @@
 (define-constant ERR_PROJECT_INACTIVE (err u107))
 (define-constant MAX_LEADERBOARD_SIZE u10)
 
+(define-constant MILESTONE_25_PERCENT u25)
+(define-constant MILESTONE_50_PERCENT u50) 
+(define-constant MILESTONE_75_PERCENT u75)
+(define-constant MILESTONE_100_PERCENT u100)
+(define-constant MILESTONE_BONUS_RATE u500000)
+
 (define-data-var next-project-id uint u1)
 (define-data-var next-planting-id uint u1)
 (define-data-var reward-per-tree uint u1000000)
@@ -351,6 +357,118 @@
         )
         (ok false)
       )
+    )
+  )
+)
+
+(define-map project-milestones
+  uint
+  {
+    milestone-25: bool,
+    milestone-50: bool,
+    milestone-75: bool,
+    milestone-100: bool,
+    total-bonus-distributed: uint
+  }
+)
+
+(define-map project-contributions
+  { project-id: uint, contributor: principal }
+  uint
+)
+
+(define-read-only (get-project-milestones (project-id uint))
+  (default-to
+    { milestone-25: false, milestone-50: false, milestone-75: false, milestone-100: false, total-bonus-distributed: u0 }
+    (map-get? project-milestones project-id)
+  )
+)
+
+(define-read-only (get-project-contribution (project-id uint) (contributor principal))
+  (default-to u0 (map-get? project-contributions { project-id: project-id, contributor: contributor }))
+)
+
+(define-read-only (calculate-progress-percentage (planted uint) (target uint))
+  (if (is-eq target u0)
+    u0
+    (/ (* planted u100) target)
+  )
+)
+
+(define-private (update-contributor-record (project-id uint) (contributor principal) (trees uint))
+  (let ((current-contribution (get-project-contribution project-id contributor)))
+    (map-set project-contributions 
+      { project-id: project-id, contributor: contributor }
+      (+ current-contribution trees)
+    )
+  )
+)
+
+(define-private (distribute-milestone-bonus (project-id uint) (milestone-percentage uint))
+  (let 
+    (
+      (project (unwrap! (get-project project-id) ERR_INVALID_PROJECT))
+      (milestones (get-project-milestones project-id))
+      (bonus-per-tree MILESTONE_BONUS_RATE)
+      (eligible-trees (/ (* (get target-trees project) milestone-percentage) u100))
+      (total-bonus (* eligible-trees bonus-per-tree))
+    )
+    (if (>= (get reward-pool project) total-bonus)
+      (begin
+        (map-set projects project-id
+          (merge project { reward-pool: (- (get reward-pool project) total-bonus) })
+        )
+        (map-set project-milestones project-id
+          (merge milestones { total-bonus-distributed: (+ (get total-bonus-distributed milestones) total-bonus) })
+        )
+        (ok total-bonus)
+      )
+      (ok u0)
+    )
+  )
+)
+
+(define-private (check-and-process-milestones (project-id uint))
+  (let 
+    (
+      (project (unwrap! (get-project project-id) ERR_INVALID_PROJECT))
+      (milestones (get-project-milestones project-id))
+      (progress (calculate-progress-percentage (get planted-trees project) (get target-trees project)))
+    )
+    (begin
+      (if (and (>= progress MILESTONE_25_PERCENT) (not (get milestone-25 milestones)))
+        (begin
+          (map-set project-milestones project-id (merge milestones { milestone-25: true }))
+          (try! (distribute-milestone-bonus project-id MILESTONE_25_PERCENT))
+          true
+        )
+        true
+      )
+      (if (and (>= progress MILESTONE_50_PERCENT) (not (get milestone-50 milestones)))
+        (begin
+          (map-set project-milestones project-id (merge milestones { milestone-50: true }))
+          (try! (distribute-milestone-bonus project-id MILESTONE_50_PERCENT))
+          true
+        )
+        true
+      )
+      (if (and (>= progress MILESTONE_75_PERCENT) (not (get milestone-75 milestones)))
+        (begin
+          (map-set project-milestones project-id (merge milestones { milestone-75: true }))
+          (try! (distribute-milestone-bonus project-id MILESTONE_75_PERCENT))
+          true
+        )
+        true
+      )
+      (if (and (>= progress MILESTONE_100_PERCENT) (not (get milestone-100 milestones)))
+        (begin
+          (map-set project-milestones project-id (merge milestones { milestone-100: true }))
+          (try! (distribute-milestone-bonus project-id MILESTONE_100_PERCENT))
+          true
+        )
+        true
+      )
+      (ok true)
     )
   )
 )
