@@ -15,6 +15,10 @@
 (define-constant MILESTONE_100_PERCENT u100)
 (define-constant MILESTONE_BONUS_RATE u500000)
 
+(define-constant BIODIVERSITY_BONUS_THRESHOLD u3)
+(define-constant BIODIVERSITY_BONUS_RATE u200000)
+(define-constant MAX_SPECIES_TRACKED u50)
+
 (define-data-var next-project-id uint u1)
 (define-data-var next-planting-id uint u1)
 (define-data-var reward-per-tree uint u1000000)
@@ -470,5 +474,127 @@
       )
       (ok true)
     )
+  )
+)
+
+
+
+(define-map project-species
+  { project-id: uint, species: (string-ascii 50) }
+  uint
+)
+
+(define-map planting-species
+  uint
+  { species: (string-ascii 50), count: uint }
+)
+
+(define-read-only (get-project-species-count (project-id uint) (species (string-ascii 50)))
+  (default-to u0 (map-get? project-species { project-id: project-id, species: species }))
+)
+
+(define-read-only (get-planting-species (planting-id uint))
+  (map-get? planting-species planting-id)
+)
+
+(define-read-only (calculate-biodiversity-score (project-id uint))
+  (let ((project (unwrap! (get-project project-id) u0)))
+    (let ((species-variety (get-project-species-variety project-id)))
+      (if (>= species-variety BIODIVERSITY_BONUS_THRESHOLD)
+        (+ u100 (/ (* species-variety u20) u1))
+        u100
+      )
+    )
+  )
+)
+
+(define-private (get-project-species-variety (project-id uint))
+  (fold + (map count-species (list 
+    "oak" "pine" "maple" "birch" "cedar" "fir" "elm" "ash" "willow" "poplar"
+  )) u0)
+)
+
+(define-private (count-species (species (string-ascii 50)))
+  (if (> (get-project-species-count u1 species) u0) u1 u0)
+)
+
+(define-public (record-planting-with-species 
+  (project-id uint) 
+  (tree-count uint) 
+  (location-details (string-ascii 200))
+  (species (string-ascii 50))
+)
+  (let (
+    (project (unwrap! (get-project project-id) ERR_INVALID_PROJECT))
+    (planting-id (var-get next-planting-id))
+    (planter tx-sender)
+    (current-species-count (get-project-species-count project-id species))
+  )
+    (asserts! (get active project) ERR_PROJECT_INACTIVE)
+    (asserts! (> tree-count u0) ERR_INVALID_AMOUNT)
+    (asserts! (> (len location-details) u0) ERR_INVALID_PLANTING)
+    (asserts! (> (len species) u0) ERR_INVALID_PLANTING)
+    
+    (map-set plantings planting-id {
+      project-id: project-id,
+      planter: planter,
+      tree-count: tree-count,
+      location-details: location-details,
+      verified: false,
+      verifier: none,
+      reward-claimed: false,
+      planted-at: stacks-block-height,
+      verified-at: none
+    })
+    
+    (map-set planting-species planting-id {
+      species: species,
+      count: tree-count
+    })
+    
+    (map-set project-species 
+      { project-id: project-id, species: species }
+      (+ current-species-count tree-count)
+    )
+    
+    (let ((current-stats (get-user-stats planter)))
+      (map-set user-stats planter
+        (merge current-stats { trees-planted: (+ (get trees-planted current-stats) tree-count) })
+      )
+    )
+    
+    (var-set next-planting-id (+ planting-id u1))
+    (ok planting-id)
+  )
+)
+
+(define-public (claim-reward-with-biodiversity-bonus (planting-id uint))
+  (let (
+    (planting (unwrap! (get-planting planting-id) ERR_INVALID_PLANTING))
+    (project (unwrap! (get-project (get project-id planting)) ERR_INVALID_PROJECT))
+    (base-reward (* (get tree-count planting) (var-get reward-per-tree)))
+    (biodiversity-score (calculate-biodiversity-score (get project-id planting)))
+    (bonus-reward (/ (* base-reward biodiversity-score) u100))
+    (planter (get planter planting))
+  )
+    (asserts! (is-eq tx-sender planter) ERR_UNAUTHORIZED)
+    (asserts! (get verified planting) ERR_NOT_VERIFIED)
+    (asserts! (not (get reward-claimed planting)) ERR_ALREADY_VERIFIED)
+    (asserts! (>= (get reward-pool project) bonus-reward) ERR_INSUFFICIENT_FUNDS)
+    
+    (try! (as-contract (stx-transfer? bonus-reward tx-sender planter)))
+    
+    (map-set plantings planting-id (merge planting { reward-claimed: true }))
+    (map-set projects (get project-id planting)
+      (merge project { reward-pool: (- (get reward-pool project) bonus-reward) })
+    )
+    
+    (let ((current-stats (get-user-stats planter)))
+      (map-set user-stats planter
+        (merge current-stats { rewards-earned: (+ (get rewards-earned current-stats) bonus-reward) })
+      )
+    )
+    
+    (ok bonus-reward)
   )
 )
