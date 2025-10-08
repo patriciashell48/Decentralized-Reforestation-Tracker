@@ -19,6 +19,11 @@
 (define-constant BIODIVERSITY_BONUS_RATE u200000)
 (define-constant MAX_SPECIES_TRACKED u50)
 
+(define-constant KG_CO2_PER_TREE_YEARLY u21)
+(define-constant SURVIVAL_CHECK_BLOCKS u4320)
+(define-constant ERR_TOO_EARLY_FOR_UPDATE (err u108))
+(define-constant ERR_SURVIVAL_ALREADY_REPORTED (err u109))
+
 (define-data-var next-project-id uint u1)
 (define-data-var next-planting-id uint u1)
 (define-data-var reward-per-tree uint u1000000)
@@ -596,5 +601,82 @@
     )
     
     (ok bonus-reward)
+  )
+)
+
+(define-map planting-impact
+  uint
+  {
+    estimated-co2-kg: uint,
+    survival-rate: uint,
+    last-survival-check: uint,
+    survival-checks-count: uint,
+    carbon-offset-value: uint
+  }
+)
+
+(define-read-only (get-planting-impact (planting-id uint))
+  (map-get? planting-impact planting-id)
+)
+
+(define-read-only (calculate-co2-absorption (planting-id uint))
+  (let (
+    (planting (unwrap! (get-planting planting-id) (err u0)))
+    (impact (get-planting-impact planting-id))
+  )
+    (ok (match impact
+      data (get estimated-co2-kg data)
+      (* (get tree-count planting) KG_CO2_PER_TREE_YEARLY)
+    ))
+  )
+)
+
+(define-read-only (get-project-total-impact (project-id uint))
+  (let ((project (unwrap! (get-project project-id) (err u0))))
+    (ok {
+      total-trees: (get planted-trees project),
+      estimated-co2-yearly: (* (get planted-trees project) KG_CO2_PER_TREE_YEARLY)
+    })
+  )
+)
+
+(define-public (initialize-planting-impact (planting-id uint))
+  (let (
+    (planting (unwrap! (get-planting planting-id) ERR_INVALID_PLANTING))
+    (co2-estimate (* (get tree-count planting) KG_CO2_PER_TREE_YEARLY))
+  )
+    (asserts! (is-eq tx-sender (get planter planting)) ERR_UNAUTHORIZED)
+    (asserts! (get verified planting) ERR_NOT_VERIFIED)
+    (asserts! (is-none (get-planting-impact planting-id)) ERR_ALREADY_VERIFIED)
+    
+    (map-set planting-impact planting-id {
+      estimated-co2-kg: co2-estimate,
+      survival-rate: u100,
+      last-survival-check: stacks-block-height,
+      survival-checks-count: u0,
+      carbon-offset-value: co2-estimate
+    })
+    (ok true)
+  )
+)
+
+(define-public (report-survival-rate (planting-id uint) (current-survival-rate uint))
+  (let (
+    (planting (unwrap! (get-planting planting-id) ERR_INVALID_PLANTING))
+    (impact (unwrap! (get-planting-impact planting-id) ERR_INVALID_PLANTING))
+  )
+    (asserts! (is-eq tx-sender (get planter planting)) ERR_UNAUTHORIZED)
+    (asserts! (<= current-survival-rate u100) ERR_INVALID_AMOUNT)
+    (asserts! (> (- stacks-block-height (get last-survival-check impact)) SURVIVAL_CHECK_BLOCKS) ERR_TOO_EARLY_FOR_UPDATE)
+    
+    (let ((new-carbon-value (/ (* (get estimated-co2-kg impact) current-survival-rate) u100)))
+      (map-set planting-impact planting-id (merge impact {
+        survival-rate: current-survival-rate,
+        last-survival-check: stacks-block-height,
+        survival-checks-count: (+ (get survival-checks-count impact) u1),
+        carbon-offset-value: new-carbon-value
+      }))
+      (ok new-carbon-value)
+    )
   )
 )
