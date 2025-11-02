@@ -24,6 +24,21 @@
 (define-constant ERR_TOO_EARLY_FOR_UPDATE (err u108))
 (define-constant ERR_SURVIVAL_ALREADY_REPORTED (err u109))
 
+(define-constant BADGE_BRONZE_TREES u100)
+(define-constant BADGE_SILVER_TREES u500)
+(define-constant BADGE_GOLD_TREES u1000)
+(define-constant BADGE_DIAMOND_TREES u5000)
+
+(define-constant BADGE_BRONZE_VERIFICATIONS u50)
+(define-constant BADGE_SILVER_VERIFICATIONS u250)
+(define-constant BADGE_GOLD_VERIFICATIONS u500)
+(define-constant BADGE_DIAMOND_VERIFICATIONS u2500)
+
+(define-constant BADGE_BRONZE_PROJECTS u1)
+(define-constant BADGE_SILVER_PROJECTS u3)
+(define-constant BADGE_GOLD_PROJECTS u5)
+(define-constant BADGE_DIAMOND_PROJECTS u10)
+
 (define-data-var next-project-id uint u1)
 (define-data-var next-planting-id uint u1)
 (define-data-var reward-per-tree uint u1000000)
@@ -678,5 +693,72 @@
       }))
       (ok new-carbon-value)
     )
+  )
+)
+
+(define-map user-badges
+  principal
+  {
+    planter-tier: uint,
+    verifier-tier: uint,
+    creator-tier: uint,
+    total-badges: uint,
+    last-updated: uint
+  }
+)
+
+(define-read-only (get-user-badges (user principal))
+  (default-to
+    { planter-tier: u0, verifier-tier: u0, creator-tier: u0, total-badges: u0, last-updated: u0 }
+    (map-get? user-badges user)
+  )
+)
+
+(define-read-only (calculate-planter-tier (trees-planted uint))
+  (if (>= trees-planted BADGE_DIAMOND_TREES) u4
+    (if (>= trees-planted BADGE_GOLD_TREES) u3
+      (if (>= trees-planted BADGE_SILVER_TREES) u2
+        (if (>= trees-planted BADGE_BRONZE_TREES) u1 u0)
+      )
+    )
+  )
+)
+
+(define-read-only (calculate-verifier-tier (trees-verified uint))
+  (if (>= trees-verified BADGE_DIAMOND_VERIFICATIONS) u4
+    (if (>= trees-verified BADGE_GOLD_VERIFICATIONS) u3
+      (if (>= trees-verified BADGE_SILVER_VERIFICATIONS) u2
+        (if (>= trees-verified BADGE_BRONZE_VERIFICATIONS) u1 u0)
+      )
+    )
+  )
+)
+
+(define-read-only (calculate-creator-tier (projects-created uint))
+  (if (>= projects-created BADGE_DIAMOND_PROJECTS) u4
+    (if (>= projects-created BADGE_GOLD_PROJECTS) u3
+      (if (>= projects-created BADGE_SILVER_PROJECTS) u2
+        (if (>= projects-created BADGE_BRONZE_PROJECTS) u1 u0)
+      )
+    )
+  )
+)
+
+(define-public (update-user-badges (user principal))
+  (let (
+    (stats (get-user-stats user))
+    (planter-tier (calculate-planter-tier (get trees-planted stats)))
+    (verifier-tier (calculate-verifier-tier (get trees-verified stats)))
+    (creator-tier (calculate-creator-tier (get projects-created stats)))
+    (total-badges (+ planter-tier (+ verifier-tier creator-tier)))
+  )
+    (map-set user-badges user {
+      planter-tier: planter-tier,
+      verifier-tier: verifier-tier,
+      creator-tier: creator-tier,
+      total-badges: total-badges,
+      last-updated: stacks-block-height
+    })
+    (ok { planter-tier: planter-tier, verifier-tier: verifier-tier, creator-tier: creator-tier })
   )
 )
